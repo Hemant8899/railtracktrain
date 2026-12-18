@@ -186,7 +186,8 @@ const LIVE_STATUS_STALE_RETENTION_MS = 30 * 1000;
 const ROUTE_CACHE_TTL_MS = 60 * 60 * 1000;
 const SCHEDULE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const EMPTY_CACHE_TTL_MS = 10 * 60 * 1000;
-const RATE_LIMIT_COOLDOWN_MS = 90 * 1000;
+// Longer per-isolate fallback cooldown when the shared Durable Object is unavailable.
+const RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
 const ROUTE_STALE_RETENTION_MS = 24 * 60 * 60 * 1000;
 const SCHEDULE_STALE_RETENTION_MS = 48 * 60 * 60 * 1000;
 
@@ -337,6 +338,7 @@ async function railRequest(path: string, apiKey: string): Promise<RailRequestRes
           retainTtlMs: staleResult && successful && !isLiveStatus && !hasCacheableData
             ? (isSchedule ? SCHEDULE_STALE_RETENTION_MS : ROUTE_STALE_RETENTION_MS)
             : retainTtl,
+          resetProviderCooldown: successful,
         });
         if (successful && !isLiveStatus && !hasCacheableData && staleResult) return staleResult;
       } else if (shouldCache) {
