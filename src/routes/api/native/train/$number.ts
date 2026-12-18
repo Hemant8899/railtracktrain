@@ -15,7 +15,10 @@ export const Route = createFileRoute("/api/native/train/$number")({
     handlers: {
       GET: async ({ request, params }) => {
         const number = params.number;
-        const date = new URL(request.url).searchParams.get("date") ?? indiaDate();
+        const searchParams = new URL(request.url).searchParams;
+        const date = searchParams.get("date") ?? indiaDate();
+        const liveOnly = searchParams.get("liveOnly") === "1";
+        const viaCloudflare = searchParams.get("viaCloudflare") === "1";
         if (!/^\d{5}$/.test(number) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
           return Response.json(
             { train: null, error: "Enter a valid five-digit train number and YYYY-MM-DD journey date.", code: "INVALID_REQUEST" },
@@ -23,7 +26,7 @@ export const Route = createFileRoute("/api/native/train/$number")({
           );
         }
         try {
-          const result = await getLiveTrain({ data: { number, date } });
+          const result = await getLiveTrain({ data: { number, date, liveOnly, viaCloudflare } });
           return Response.json(result, {
             status: result.train ? 200 : result.status >= 400 ? result.status : 502,
             headers: { "Cache-Control": "no-store" },

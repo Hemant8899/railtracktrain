@@ -5,7 +5,7 @@ import type { Train, Station } from "./train-data";
 import { trainNumberSchema } from "./train-search";
 
 const API_BASE = "https://railway-engine.apkscope.workers.dev";
-const inputSchema = z.object({ number: trainNumberSchema, date: z.iso.date(), liveOnly: z.boolean().optional() });
+const inputSchema = z.object({ number: trainNumberSchema, date: z.iso.date(), liveOnly: z.boolean().optional(), viaCloudflare: z.boolean().optional() });
 
 export type LiveResult = {
   train: Train | null;
@@ -376,7 +376,33 @@ export const getLiveTrain = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<LiveResult> => {
     const apiKey = await getRailstarApiKey();
     if (!apiKey) {
-      return { train: null, error: "RailEngine API key is missing. Add RAILENGINE_API_KEY in Lovable Cloud Secrets.", status: 503, code: "API_KEY_MISSING" };
+      // Lovable-hosted functions do not inherit Cloudflare Worker secrets.
+      // Forward the request to the existing Cloudflare Worker, where the
+      // RailEngine credential remains server-side. The viaCloudflare flag
+      // prevents a missing Worker secret from causing a proxy loop.
+      if (!data.viaCloudflare) {
+        try {
+          const proxyUrl = new URL(`https://hemant8899-railtracktrain.h-gavali64.workers.dev/api/native/train/${encodeURIComponent(data.number)}`);
+          proxyUrl.searchParams.set("date", data.date);
+          if (data.liveOnly) proxyUrl.searchParams.set("liveOnly", "1");
+          proxyUrl.searchParams.set("viaCloudflare", "1");
+          const proxyResponse = await fetch(proxyUrl, { cache: "no-store" });
+          const proxyResult = await proxyResponse.json() as Partial<LiveResult>;
+          if (proxyResult && typeof proxyResult === "object" && "train" in proxyResult) {
+            return {
+              train: (proxyResult.train as Train | null) ?? null,
+              error: typeof proxyResult.error === "string" ? proxyResult.error : null,
+              status: typeof proxyResult.status === "number" ? proxyResult.status : proxyResponse.status,
+              code: typeof proxyResult.code === "string" ? proxyResult.code : null,
+            };
+          }
+          return { train: null, error: "Cloudflare RailTrack API returned an unexpected response.", status: 502, code: "CLOUDFLARE_PROXY_INVALID" };
+        } catch (error) {
+          console.error("Cloudflare RailTrack API proxy failed:", error);
+          return { train: null, error: "Unable to reach the Cloudflare RailTrack API. Please try again.", status: 503, code: "CLOUDFLARE_PROXY_UNAVAILABLE" };
+        }
+      }
+      return { train: null, error: "RailEngine API key is missing from the Cloudflare Worker.", status: 503, code: "API_KEY_MISSING" };
     }
     try {
       const number = encodeURIComponent(data.number);
