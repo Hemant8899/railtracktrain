@@ -443,7 +443,7 @@ export const getLiveTrain = createServerFn({ method: "POST" })
         : scheduleRows.length
           ? scheduleRows
           : liveRows;
-      const stations: Station[] = stopsRaw.map((item) => {
+      let stations: Station[] = stopsRaw.map((item) => {
         const stop = record(item);
         const stationValue = firstValue(stop.station, stop.location, stop.stop);
         const station = stationRecord(stop);
@@ -472,6 +472,25 @@ export const getLiveTrain = createServerFn({ method: "POST" })
           status: text(stop.status ?? stop.state) || undefined,
         };
       }).filter((station) => station.name !== "Unknown station");
+
+      // Persist only a non-empty timetable with actual scheduled times. If the
+      // provider is rate-limited or returns route-only rows, use the last saved
+      // timetable rather than replacing it with incomplete data.
+      if (!data.liveOnly) {
+        const hasScheduledTimes = stations.some((station) => station.arrival !== "—" || station.departure !== "—");
+        if (hasScheduledTimes) {
+          const { saveTimetable } = await import("./railstar-timetable-cache.server");
+          await saveTimetable(data.number, text(liveData.trainName, "Unknown Train"), data.date, stations);
+        }
+        if (!hasScheduledTimes || stations.length === 0) {
+          const { loadTimetable } = await import("./railstar-timetable-cache.server");
+          const cachedStations = await loadTimetable(data.number);
+          if (cachedStations.length > 0) {
+            stations = cachedStations;
+            scheduleWarnings.push("Showing the last saved timetable while provider schedule data is unavailable.");
+          }
+        }
+      }
 
       const scheduleStops = stations;
       const scheduleFirst = scheduleStops[0];
